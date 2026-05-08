@@ -87,6 +87,38 @@ class FlutterMapView : MapView {
 
     return super.onTouchEvent(event)
   }
+
+  // Mirror the View's window-attach lifecycle into MapView.onStart/onStop.
+  //
+  // Without this, MapView's render thread keeps running based solely on the
+  // host Activity's lifecycle (see MapboxMapController.LifecycleHelper). When
+  // a PlatformView is moved offscreen by Flutter (e.g. another tab in an
+  // IndexedStack/StatefulNavigationShell, or another route pushed on top),
+  // the underlying TextureView is detached from the window but the parent
+  // Activity stays RESUMED — so MapView keeps writing render frames to a
+  // detached/invalidated texture buffer. On return the buffer often hosts
+  // a blank surface that no longer recovers, while
+  // onRenderFrameStarted/Finished callbacks keep firing. From Dart that
+  // looks like "rendering 60 fps of nothing" with no error: a silent white
+  // map that the no-frames watchdog can't detect.
+  //
+  // Calling onStart/onStop on the underlying MapView in step with the
+  // View's own attach state forces Mapbox to release its surface cleanly
+  // when offscreen and re-create it on re-attach, keeping the render
+  // thread aligned with what's actually on screen.
+  //
+  // Repros confirmed in heat-app: Android tab switch (Chat→back→Map)
+  // produced a permanent white map until force-quit. Same class of bug
+  // tracked in upstream issues #298, #556, #583.
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    onStart()
+  }
+
+  override fun onDetachedFromWindow() {
+    onStop()
+    super.onDetachedFromWindow()
+  }
 }
 
 class MapboxMapController(
